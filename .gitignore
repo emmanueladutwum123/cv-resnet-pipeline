@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+data/
+checkpoints/
+*.onnx
+cpp/build/
+onnxruntime/
+.DS_Store
+.venv/
+.idea/
+.vscode/
