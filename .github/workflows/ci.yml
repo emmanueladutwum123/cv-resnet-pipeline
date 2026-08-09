@@ -5,14 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  ORT_VERSION: "1.17.3"
+
 jobs:
-  python-tests:
+  python:
+    name: Python — model and ONNX parity
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
@@ -20,26 +23,95 @@ jobs:
       - name: Install dependencies
         run: |
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install onnx onnxruntime pytest
+          pip install -r requirements.txt
 
-      - name: Run Python tests
-        run: pytest python/test_model.py -v --tb=short
+      - name: Run tests
+        run: pytest python/ -v --tb=short
 
-      - name: Smoke test — model instantiation and ONNX export
+  cpp:
+    name: C++ — build and serve the exported graph
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
         run: |
-          python -c "
-          import torch, sys
-          sys.path.insert(0, 'python')
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      # The tarball's paths are prefixed with "./", so two components have to be
+      # stripped rather than one. Stripping only one leaves a nested directory
+      # and CMake fails with "ONNX Runtime not found" -- which is what the
+      # README used to tell people to do.
+      - name: Fetch ONNX Runtime
+        run: |
+          curl -fsSL -o ort.tgz \
+            "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
+          mkdir -p onnxruntime
+          tar xf ort.tgz -C onnxruntime --strip-components=2
+          test -f onnxruntime/include/onnxruntime_cxx_api.h
+
+      - name: Export a model to ONNX
+        run: |
+          python - <<'PY'
+          import sys, torch
+          sys.path.insert(0, "python")
           from model import resnet18
-          m = resnet18()
-          x = torch.randn(1, 3, 32, 32)
-          out = m(x)
-          assert out.shape == (1, 10)
-          # Export to ONNX
-          import io
-          buf = io.BytesIO()
-          torch.onnx.export(m, x, buf, opset_version=17,
-              input_names=['input'], output_names=['logits'],
-              dynamic_axes={'input': {0: 'batch'}, 'logits': {0: 'batch'}})
-          print(f'OK — params: {m.num_params():,}, ONNX size: {buf.tell()/1024:.1f}KB')
-          "
+          from export import export_onnx
+          torch.manual_seed(0)
+          export_onnx(resnet18(num_classes=10), "model.onnx")
+          PY
+          test -f model.onnx
+
+      - name: Build
+        run: |
+          cmake -B cpp/build -S cpp \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONNXRUNTIME_DIR="$PWD/onnxruntime"
+          cmake --build cpp/build --parallel
+
+      # Running the binaries, not merely linking them. The rpath was wrong for
+      # a long time and the build stayed green throughout, because nothing in
+      # CI ever loaded the shared library.
+      - name: Serve the graph
+        run: ./cpp/build/inference model.onnx
+
+      - name: Benchmark (4 threads, smoke)
+        run: ./cpp/build/benchmark model.onnx 4
+
+      # The C++ server and PyTorch must agree on the same input. This is the
+      # end-to-end version of the parity tests: it covers the exported graph,
+      # the C++ binding, and the runtime configuration together.
+      - name: Check C++ output against PyTorch
+        run: |
+          python - <<'PY'
+          import subprocess, sys, torch, numpy as np
+          sys.path.insert(0, "python")
+          from model import resnet18
+
+          torch.manual_seed(0)
+          model = resnet18(num_classes=10).eval()
+
+          # inference.cpp feeds an all-128 grey image through the same
+          # CIFAR-10 normalization, so reproduce that exactly here.
+          mean = np.array([0.4914, 0.4822, 0.4465], dtype=np.float32)
+          std = np.array([0.2470, 0.2435, 0.2616], dtype=np.float32)
+          grey = np.full((32, 32, 3), 128, dtype=np.uint8) / 255.0
+          x = ((grey - mean) / std).transpose(2, 0, 1)[None].astype(np.float32)
+
+          with torch.no_grad():
+              expected = int(model(torch.from_numpy(x)).argmax(1).item())
+
+          out = subprocess.run(["./cpp/build/inference", "model.onnx"],
+                               capture_output=True, text=True, check=True).stdout
+          print(out)
+          actual = int(out.split("Predicted class:")[1].split("(")[0].strip())
+
+          assert actual == expected, f"C++ predicted {actual}, PyTorch {expected}"
+          print(f"C++ and PyTorch agree on class {actual}")
+          PY

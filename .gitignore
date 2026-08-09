@@ -9,3 +9,6 @@ onnxruntime/
 .venv/
 .idea/
 .vscode/
+cpp/build-*/
+ort.tgz
+.pytest_cache/

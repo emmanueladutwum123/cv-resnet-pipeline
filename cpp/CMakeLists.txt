@@ -23,12 +23,15 @@ add_executable(benchmark  benchmark_cpp.cpp)
 target_link_libraries(inference  onnxruntime)
 target_link_libraries(benchmark  onnxruntime)
 
-if(APPLE)
-    set_target_properties(inference benchmark PROPERTIES
-        INSTALL_RPATH "@loader_path/../onnxruntime/lib"
-        BUILD_WITH_INSTALL_RPATH TRUE)
-elseif(UNIX)
-    set_target_properties(inference benchmark PROPERTIES
-        INSTALL_RPATH "$ORIGIN/../onnxruntime/lib"
-        BUILD_WITH_INSTALL_RPATH TRUE)
-endif()
+# The runtime search path is taken from ONNXRUNTIME_DIR directly rather than
+# expressed relative to the binary.
+#
+# The previous form, "@loader_path/../onnxruntime/lib", assumed the executable
+# sat one directory below the repository root. It sits two below --
+# cpp/build/inference -- so the loader resolved cpp/onnxruntime/lib and the
+# binaries linked cleanly and then died at startup with a dyld error. A
+# relative rpath also silently breaks whenever ONNXRUNTIME_DIR points somewhere
+# else, which is the documented way to supply it.
+set_target_properties(inference benchmark PROPERTIES
+    BUILD_RPATH "${ONNXRUNTIME_DIR}/lib"
+    INSTALL_RPATH "${ONNXRUNTIME_DIR}/lib")
