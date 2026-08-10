@@ -44,16 +44,18 @@ jobs:
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
 
-      # The tarball's paths are prefixed with "./", so two components have to be
-      # stripped rather than one. Stripping only one leaves a nested directory
-      # and CMake fails with "ONNX Runtime not found" -- which is what the
-      # README used to tell people to do.
+      # The release tarballs are not laid out consistently across platforms:
+      # the macOS archive prefixes its paths with "./" and needs two components
+      # stripped, the Linux one does not and needs one. Rather than hardcode a
+      # count that is wrong on some platform, find the single top-level
+      # directory and move it into place.
       - name: Fetch ONNX Runtime
         run: |
           curl -fsSL -o ort.tgz \
             "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          mkdir -p onnxruntime
-          tar xf ort.tgz -C onnxruntime --strip-components=2
+          mkdir -p ort-extract
+          tar xf ort.tgz -C ort-extract
+          mv "$(find ort-extract -mindepth 1 -maxdepth 2 -type d -name 'onnxruntime-*' | head -1)" onnxruntime
           test -f onnxruntime/include/onnxruntime_cxx_api.h
 
       - name: Export a model to ONNX

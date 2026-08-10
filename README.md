@@ -92,7 +92,8 @@ python python/export.py --checkpoint checkpoints/resnet18_cifar10.pt --out model
 ORT=1.17.3
 curl -fsSL -o ort.tgz \
   "https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-osx-arm64-$ORT.tgz"
-mkdir -p onnxruntime && tar xf ort.tgz -C onnxruntime --strip-components=2
+mkdir -p ort-extract && tar xf ort.tgz -C ort-extract
+mv "$(find ort-extract -mindepth 1 -maxdepth 2 -type d -name 'onnxruntime-*' | head -1)" onnxruntime
 
 cmake -B cpp/build -S cpp -DCMAKE_BUILD_TYPE=Release -DONNXRUNTIME_DIR=$PWD/onnxruntime
 cmake --build cpp/build --parallel
@@ -102,12 +103,15 @@ cmake --build cpp/build --parallel
 ./cpp/build/benchmark model.onnx 4     # per-batch table at a fixed thread count
 ```
 
-`--strip-components=2`, not 1: the release tarball prefixes its paths with
-`./`, so stripping one component leaves a nested directory and CMake fails with
-"ONNX Runtime not found".
+The extraction looks roundabout for a reason. The release tarballs are not laid
+out consistently: the macOS archive prefixes its paths with `./` and needs
+`--strip-components=2`, the Linux one does not and needs `1`. A hardcoded count
+is therefore wrong on one platform or the other — it silently leaves a nested
+directory and CMake fails with "ONNX Runtime not found". Finding the single
+top-level directory works on both.
 
-Replace `osx-arm64` with `linux-x64` on Linux. The CI workflow does exactly
-this, so it stays a tested path rather than documentation that drifts.
+Replace `osx-arm64` with `linux-x64` on Linux. CI runs this exact path, which
+is how the platform difference was found in the first place.
 
 ## Implementation notes
 

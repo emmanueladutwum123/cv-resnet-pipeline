@@ -12,3 +12,4 @@ onnxruntime/
 cpp/build-*/
 ort.tgz
 .pytest_cache/
+ort-extract/
