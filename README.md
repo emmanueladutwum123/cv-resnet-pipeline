@@ -52,7 +52,8 @@ arithmetic, and four threads already saturate the performance cores.
 | Latency, batch 1 | 4.03 ms p50 | `benchmark` on M2 CPU |
 | Throughput, batch 64 | 231 img/s | `benchmark` on M2 CPU |
 | Optimal intra-op threads | 4 (2.85x over 1) | thread sweep |
-| Test accuracy | ~92% (recipe target) | **not verified here** — see below |
+| Test accuracy, 3 epochs | **78.26%** | recorded run, [TRAINING.md](TRAINING.md) |
+| Test accuracy, 100 epochs | ~92% (recipe target) | **not verified here** |
 
 Full latency tables, thread scaling, and the measurement environment are in
 [BENCHMARKS.md](BENCHMARKS.md).
@@ -61,12 +62,18 @@ Full latency tables, thread scaling, and the measurement environment are in
 
 The training recipe targets ~92% test accuracy over 100 epochs. **That is a
 target from the recipe, not a figure this repository verifies** — no checkpoint
-is shipped, and CI deliberately does not train, because a 100-epoch run is not
+is shipped, and CI deliberately does not train, because a six-hour run is not
 something a pull request should wait on.
 
-Everything else in the results table is verified by something that runs. The
-accuracy number is the one claim you should re-derive yourself before quoting
-it, with `python python/train.py --epochs 100`.
+What *is* verified is that the pipeline learns. A recorded 3-epoch run reaches
+**78.26%** test accuracy, with validation tracking training rather than
+diverging, and produces a checkpoint the export path consumes end to end —
+`export.py` reports 1.669e-06 max divergence from PyTorch on those trained
+weights, and the C++ binary serves the result. Full log in
+[TRAINING.md](TRAINING.md).
+
+Re-derive the 92% yourself with `python python/train.py --epochs 100` before
+quoting it.
 
 ## Quick start
 
